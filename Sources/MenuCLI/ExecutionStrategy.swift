@@ -30,6 +30,7 @@ class ExecutionStrategy {
     private var preferredOrder: [ExecutionMethod]
     private var verbose: Bool
     private var metrics: ExecutionMetrics
+    var menuShowDelay: TimeInterval = 0.02 // Reduced from 0.05
     
     init(order: [ExecutionMethod]? = nil, verbose: Bool = false) {
         self.preferredOrder = order ?? ExecutionStrategy.defaultOrder
@@ -111,7 +112,7 @@ class ExecutionStrategy {
         
         if showResult == .success {
             // Small delay to ensure menu is ready
-            Thread.sleep(forTimeInterval: 0.05)
+            Thread.sleep(forTimeInterval: menuShowDelay)
             
             // Now pick the item
             let pickResult = AXUIElementPerformAction(element, "AXPick" as CFString)

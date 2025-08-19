@@ -6,8 +6,8 @@ struct MenuCLI: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "menu",
         abstract: "A CLI tool to interact with macOS menu items with multiple execution methods",
-        version: "2.0.0",
-        subcommands: [List.self, Click.self, Check.self, Diagnose.self]
+        version: "2.2.0",
+        subcommands: [List.self, Click.self, Check.self, Diagnose.self, Batch.self, State.self, Toggle.self, ClickAlternative.self]
     )
 }
 
@@ -68,9 +68,25 @@ extension MenuCLI {
         @Flag(name: .long, help: "Force non-visual execution (no menus shown)")
         var noVisual = false
         
+        @Flag(name: .long, help: "Disable AppleScript caching for debugging")
+        var noCache = false
+        
+        @Option(name: .long, help: "Menu open delay in milliseconds (default: 50)")
+        var delay: Int?
+        
         func run() throws {
             let menuHelper = MenuHelper()
             menuHelper.verbose = verbose
+            
+            // Configure performance parameters
+            if let delayMs = delay {
+                menuHelper.menuOpenDelay = TimeInterval(delayMs) / 1000.0
+            }
+            
+            // Configure AppleScript caching
+            if let bridge = menuHelper.getAppleScriptBridge() {
+                bridge.useCaching = !noCache
+            }
             
             guard menuHelper.checkAccessibilityPermissions() else {
                 print("❌ This tool requires accessibility permissions.")
@@ -382,6 +398,243 @@ extension MenuCLI {
             
             guard result == .success else { return nil }
             return titleRef as? String
+        }
+    }
+    
+    struct Batch: ParsableCommand {
+        static let configuration = CommandConfiguration(
+            abstract: "Execute multiple menu items in a single batch for improved performance"
+        )
+        
+        @Argument(help: "The name of the application")
+        var appName: String
+        
+        @Argument(help: "Menu paths separated by semicolons (e.g., 'File > Save;Edit > Copy')")
+        var menuPaths: String
+        
+        @Flag(name: .shortAndLong, help: "Verbose output")
+        var verbose = false
+        
+        @Option(name: .long, help: "Delay between operations in milliseconds (default: 50)")
+        var delay: Int?
+        
+        func run() throws {
+            let menuHelper = MenuHelper()
+            menuHelper.verbose = verbose
+            
+            // Configure delays
+            if let delayMs = delay {
+                menuHelper.menuOpenDelay = TimeInterval(delayMs) / 1000.0
+            }
+            
+            guard menuHelper.checkAccessibilityPermissions() else {
+                print("❌ This tool requires accessibility permissions.")
+                throw ExitCode.failure
+            }
+            
+            guard menuHelper.getApplication(named: appName) != nil else {
+                print("❌ Application '\(appName)' not found or not running")
+                throw ExitCode.failure
+            }
+            
+            // Parse menu paths
+            let paths = menuPaths.split(separator: ";").map { path in
+                path.trimmingCharacters(in: .whitespaces).components(separatedBy: " > ")
+            }
+            
+            if verbose {
+                print("🔄 Executing \(paths.count) menu operations in batch...")
+            }
+            
+            // Execute batch operation
+            if let bridge = menuHelper.getAppleScriptBridge() {
+                let results = bridge.clickMenuItemsBatch(appName: appName, menuPaths: paths)
+                
+                // Report results
+                for (index, result) in results.enumerated() {
+                    let pathStr = paths[index].joined(separator: " > ")
+                    if result {
+                        print("✅ \(pathStr)")
+                    } else {
+                        print("❌ \(pathStr)")
+                    }
+                }
+                
+                let successCount = results.filter { $0 }.count
+                print("\n📊 Results: \(successCount)/\(paths.count) operations succeeded")
+                
+                if successCount < paths.count {
+                    throw ExitCode.failure
+                }
+            } else {
+                print("❌ Failed to initialize AppleScript bridge")
+                throw ExitCode.failure
+            }
+        }
+    }
+    
+    struct State: ParsableCommand {
+        static let configuration = CommandConfiguration(
+            abstract: "Check the state of a menu item (enabled/disabled/checked)"
+        )
+        
+        @Argument(help: "The name of the application")
+        var appName: String
+        
+        @Argument(help: "The menu path (e.g., 'File > Save')")
+        var menuPath: String
+        
+        @Flag(name: .shortAndLong, help: "Verbose output")
+        var verbose = false
+        
+        func run() throws {
+            let menuHelper = MenuHelper()
+            menuHelper.verbose = verbose
+            
+            guard menuHelper.checkAccessibilityPermissions() else {
+                print("❌ This tool requires accessibility permissions.")
+                throw ExitCode.failure
+            }
+            
+            guard let app = menuHelper.getApplication(named: appName) else {
+                print("❌ Application '\(appName)' not found or not running")
+                throw ExitCode.failure
+            }
+            
+            let components = menuPath.components(separatedBy: " > ")
+            let stateHelper = StateAwareMenuHelper(menuHelper: menuHelper)
+            let state = stateHelper.getMenuItemState(app: app, menuPath: components)
+            
+            if !state.exists {
+                print("❌ Menu item not found: \(menuPath)")
+                throw ExitCode.failure
+            }
+            
+            // Output state information
+            if verbose {
+                print("📊 Menu Item State:")
+                print("  Path: \(menuPath)")
+                if let title = state.title {
+                    print("  Title: \(title)")
+                }
+                print("  Status: \(state.description)")
+            } else {
+                print(state.description)
+            }
+        }
+    }
+    
+    struct Toggle: ParsableCommand {
+        static let configuration = CommandConfiguration(
+            abstract: "Smart toggle for menu items that change state (Show/Hide, Enable/Disable, etc.)"
+        )
+        
+        @Argument(help: "The name of the application")
+        var appName: String
+        
+        @Argument(help: "The menu path (e.g., 'View > Show Sidebar')")
+        var menuPath: String
+        
+        @Flag(name: .shortAndLong, help: "Verbose output")
+        var verbose = false
+        
+        func run() throws {
+            let menuHelper = MenuHelper()
+            menuHelper.verbose = verbose
+            
+            guard menuHelper.checkAccessibilityPermissions() else {
+                print("❌ This tool requires accessibility permissions.")
+                throw ExitCode.failure
+            }
+            
+            guard let app = menuHelper.getApplication(named: appName) else {
+                print("❌ Application '\(appName)' not found or not running")
+                throw ExitCode.failure
+            }
+            
+            let components = menuPath.components(separatedBy: " > ")
+            let stateHelper = StateAwareMenuHelper(menuHelper: menuHelper)
+            
+            if verbose {
+                print("🔄 Toggling menu item: \(menuPath)")
+            }
+            
+            if stateHelper.toggle(app: app, menuPath: components) {
+                print("✅ Successfully toggled: \(menuPath)")
+            } else {
+                print("❌ Failed to toggle menu item: \(menuPath)")
+                throw ExitCode.failure
+            }
+        }
+    }
+    
+    struct ClickAlternative: ParsableCommand {
+        static let configuration = CommandConfiguration(
+            commandName: "click-alt",
+            abstract: "Click menu items with alternative names and fallback options"
+        )
+        
+        @Argument(help: "The name of the application")
+        var appName: String
+        
+        @Argument(help: "Menu path with alternatives (e.g., 'View > Show Sidebar|Hide Sidebar' or 'File > Save As...' || 'File > Export...')")
+        var menuPath: String
+        
+        @Flag(name: .shortAndLong, help: "Verbose output")
+        var verbose = false
+        
+        @Flag(name: .long, help: "Wait for menu item to be enabled (with 5s timeout)")
+        var waitEnabled = false
+        
+        @Option(name: .long, help: "Custom timeout for wait-enabled in milliseconds")
+        var timeout: Int?
+        
+        func run() throws {
+            let menuHelper = MenuHelper()
+            menuHelper.verbose = verbose
+            
+            guard menuHelper.checkAccessibilityPermissions() else {
+                print("❌ This tool requires accessibility permissions.")
+                throw ExitCode.failure
+            }
+            
+            guard let app = menuHelper.getApplication(named: appName) else {
+                print("❌ Application '\(appName)' not found or not running")
+                throw ExitCode.failure
+            }
+            
+            let stateHelper = StateAwareMenuHelper(menuHelper: menuHelper)
+            
+            // If wait-enabled flag is set, wait for menu to be available
+            if waitEnabled {
+                let timeoutSec = timeout.map { TimeInterval($0) / 1000.0 } ?? 5.0
+                
+                if verbose {
+                    print("⏳ Waiting up to \(timeoutSec)s for menu item to be enabled...")
+                }
+                
+                // Parse the first alternative to check
+                let chains = MenuItemAlternatives.parseFallbackChains(from: menuPath)
+                if let firstChain = chains.first {
+                    let alternatives = MenuItemAlternatives.parseAlternatives(from: firstChain)
+                    let paths = MenuItemAlternatives.generatePaths(from: alternatives)
+                    
+                    if let firstPath = paths.first {
+                        if !stateHelper.waitForEnabled(app: app, menuPath: firstPath, timeout: timeoutSec) {
+                            print("❌ Menu item did not become enabled within timeout")
+                            throw ExitCode.failure
+                        }
+                    }
+                }
+            }
+            
+            // Try clicking with alternatives
+            if stateHelper.clickWithAlternatives(app: app, menuPath: menuPath, verbose: verbose) {
+                print("✅ Successfully clicked menu item")
+            } else {
+                print("❌ Failed to click menu item (tried all alternatives)")
+                throw ExitCode.failure
+            }
         }
     }
 }

@@ -18,6 +18,10 @@ class MenuHelper {
     // Verbose mode for debugging
     var verbose: Bool = false
     
+    // Performance tuning parameters (reduced delays)
+    var menuOpenDelay: TimeInterval = 0.05 // Reduced from 0.2-0.3
+    var escapeKeyDelay: TimeInterval = 0.02 // Reduced from 0.1
+    
     // Helper instances
     private let keyboardHelper = KeyboardHelper()
     private let nsMenuBridge = NSMenuBridge()
@@ -82,7 +86,7 @@ class MenuHelper {
         // If menu not accessible, try opening it first
         if menuResult != .success || menuRef == nil {
             _ = performClick(on: menuItem)
-            Thread.sleep(forTimeInterval: 0.3)
+            Thread.sleep(forTimeInterval: menuOpenDelay)
             menuResult = AXUIElementCopyAttributeValue(menuItem, kAXMenuAttribute as CFString, &menuRef)
         }
         
@@ -135,7 +139,7 @@ class MenuHelper {
                     // Click to open the menu if it's not the last item
                     if index == 1 {
                         _ = performClick(on: menuItem)
-                        Thread.sleep(forTimeInterval: 0.2) // Wait for menu to open
+                        Thread.sleep(forTimeInterval: menuOpenDelay) // Wait for menu to open
                     }
                     currentElement = findMenuItem(in: menuItem, withTitle: menuTitle)
                 }
@@ -238,7 +242,7 @@ class MenuHelper {
                         print("  Opening menu to access submenu items...")
                     }
                     _ = performClick(on: currentElement!)
-                    Thread.sleep(forTimeInterval: 0.3) // Wait for menu to open
+                    Thread.sleep(forTimeInterval: menuOpenDelay) // Wait for menu to open
                 }
             } else {
                 if let menuItem = currentElement {
@@ -269,9 +273,9 @@ class MenuHelper {
         return currentElement != nil && isEnabled(currentElement!)
     }
     
-    // MARK: - Private Helper Methods
+    // MARK: - Helper Methods
     
-    private func getMenuBar(for app: AXUIElement) -> AXUIElement? {
+    func getMenuBar(for app: AXUIElement) -> AXUIElement? {
         var menuBarRef: CFTypeRef?
         let result = AXUIElementCopyAttributeValue(app, kAXMenuBarAttribute as CFString, &menuBarRef)
         
@@ -279,12 +283,79 @@ class MenuHelper {
         return menuBarRef as! AXUIElement?
     }
     
-    private func getTitle(of element: AXUIElement) -> String? {
+    func getTitle(of element: AXUIElement) -> String? {
         var titleRef: CFTypeRef?
         let result = AXUIElementCopyAttributeValue(element, kAXTitleAttribute as CFString, &titleRef)
         
         guard result == .success else { return nil }
         return titleRef as? String
+    }
+    
+    // Check if menu item has submenu
+    func hasSubmenu(_ element: AXUIElement) -> Bool {
+        var menuRef: CFTypeRef?
+        let result = AXUIElementCopyAttributeValue(element, kAXMenuAttribute as CFString, &menuRef)
+        return result == .success && menuRef != nil
+    }
+    
+    // Get submenu items
+    func getSubmenuItems(of element: AXUIElement) -> [AXUIElement] {
+        var menuRef: CFTypeRef?
+        let menuResult = AXUIElementCopyAttributeValue(element, kAXMenuAttribute as CFString, &menuRef)
+        
+        guard menuResult == .success, let menu = menuRef else { return [] }
+        
+        var childrenRef: CFTypeRef?
+        let childrenResult = AXUIElementCopyAttributeValue(menu as! AXUIElement, kAXChildrenAttribute as CFString, &childrenRef)
+        
+        guard childrenResult == .success, let children = childrenRef as? [AXUIElement] else { return [] }
+        
+        return children
+    }
+    
+    // Get menu bar items
+    func getMenuBarItems(of menuBar: AXUIElement) -> [AXUIElement] {
+        var childrenRef: CFTypeRef?
+        let result = AXUIElementCopyAttributeValue(menuBar, kAXChildrenAttribute as CFString, &childrenRef)
+        
+        guard result == .success, let children = childrenRef as? [AXUIElement] else { return [] }
+        
+        return children
+    }
+    
+    // Find menu item (public version for StateAwareMenuHelper)
+    func findMenuItem(app: AXUIElement, menuPath: [String]) -> AXUIElement? {
+        guard !menuPath.isEmpty else { return nil }
+        guard let menuBar = getMenuBar(for: app) else { return nil }
+        
+        var currentElement: AXUIElement? = menuBar
+        
+        for (index, menuTitle) in menuPath.enumerated() {
+            guard let element = currentElement else { return nil }
+            
+            if index == 0 {
+                currentElement = findMenuBarItem(in: element, withTitle: menuTitle)
+            } else {
+                if let menuItem = currentElement {
+                    currentElement = findMenuItemWithoutOpening(in: menuItem, withTitle: menuTitle)
+                    if currentElement == nil {
+                        // Try with opening if needed
+                        currentElement = findMenuItem(in: menuItem, withTitle: menuTitle)
+                    }
+                }
+            }
+            
+            if currentElement == nil {
+                return nil
+            }
+        }
+        
+        return currentElement
+    }
+    
+    // Check if menu item is enabled (made public)
+    func isMenuItemEnabled(_ element: AXUIElement) -> Bool {
+        return isEnabled(element)
     }
     
     private func isEnabled(_ element: AXUIElement) -> Bool {
@@ -437,7 +508,7 @@ class MenuHelper {
         
         // If not found, try opening the parent menu first
         _ = performClick(on: parentItem)
-        Thread.sleep(forTimeInterval: 0.2)
+        Thread.sleep(forTimeInterval: menuOpenDelay)
         
         // Now try again
         return findMenuItem(in: parentItem, withTitle: title)
@@ -457,7 +528,7 @@ class MenuHelper {
         if let event = CGEvent(keyboardEventSource: nil, virtualKey: 0x35, keyDown: false) {
             event.post(tap: .cghidEventTap)
         }
-        Thread.sleep(forTimeInterval: 0.1)
+        Thread.sleep(forTimeInterval: escapeKeyDelay)
     }
     
     // Normalize menu title to handle typography variations
@@ -600,8 +671,8 @@ class MenuHelper {
         return success
     }
     
-    // Method 5: Traditional click (fallback)
-    private func performClick(on element: AXUIElement) -> Bool {
+    // Method 5: Traditional click (fallback) - made public for StateAwareMenuHelper
+    func performClick(on element: AXUIElement) -> Bool {
         let result = AXUIElementPerformAction(element, kAXPressAction as CFString)
         return result == .success
     }
@@ -620,6 +691,9 @@ class MenuHelper {
     func getAppleScriptBridge() -> AppleScriptBridge? {
         if appleScriptBridge == nil {
             appleScriptBridge = AppleScriptBridge()
+            // Configure with optimized delays
+            appleScriptBridge?.menuOpenDelay = menuOpenDelay
+            appleScriptBridge?.useCaching = true
         }
         return appleScriptBridge
     }
