@@ -16,7 +16,12 @@ enum ExecutionMethod: String, CaseIterable {
 
 class MenuHelper {
     // Verbose mode for debugging
-    var verbose: Bool = false
+    var verbose: Bool = false {
+        didSet {
+            // Propagate verbose setting to helper instances
+            keyboardHelper.verbose = verbose
+        }
+    }
     
     // Performance tuning parameters (reduced delays)
     var menuOpenDelay: TimeInterval = 0.05 // Reduced from 0.2-0.3

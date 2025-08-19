@@ -233,6 +233,7 @@ extension MenuCLI {
             menuHelper.verbose = true // Always verbose for diagnostics
             
             let keyboardHelper = KeyboardHelper()
+            keyboardHelper.verbose = true  // Enable verbose mode for diagnostics
             let nsMenuBridge = NSMenuBridge()
             
             print("🔬 Diagnosing menu item execution methods")
